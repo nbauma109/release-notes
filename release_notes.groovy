@@ -2,7 +2,7 @@
  * release_notes.groovy
  *
  * Deterministic release notes generator (no LLM).
- * - Preserves already categorized sections and their original commit bullets
+ * - Preserves already categorized sections and their original commit bullets, with targeted corrections
  * - Parses only "## Commits" bullets with "<hash>: <message>" for inferred classification
  * - Excludes [maven-release-plugin] and merge commits
  * - Classifies each commit into exactly one bucket:
@@ -28,6 +28,7 @@ import java.net.http.*
 import java.net.*
 import java.time.*
 import groovy.xml.*
+import groovy.transform.Field
 
 // ------------------------------ I/O ------------------------------
 
@@ -66,13 +67,145 @@ if (!hasSections) {
   commitLines = allLines.findAll { it.trim().startsWith('-') || it.trim().startsWith('*') }
 }
 
+// Upstream conventional-commit headings are a useful default, not an absolute
+// guarantee of the change's purpose. Override only clear subject-level signals.
+// Never use PR URLs, hashes or author names as keyword evidence.
+String subjectOf(String line) {
+  return line.replaceFirst(/^\s*[-*]\s+/, '')
+    .replaceFirst(/(?i)^[0-9a-f]{7,40}:\s*/, '')
+    .replaceFirst(/^\*\*[^*]+\*\*:\s*/, '')
+    .split(/\s+(?:\[#\d+\]\(|\(#\d+\)|\(\[[^\]]+\]\()/, 2)[0]
+    // Plain author metadata can precede a PR link or terminate a raw bullet.
+    .replaceFirst(/\s+\([^()]*\)\s*$/, '')
+    .toLowerCase(Locale.ROOT)
+}
+
+@Field static final String CATEGORY_FEATURES = 'features'
+@Field static final String CATEGORY_FIXES = 'fixes'
+@Field static final String CATEGORY_REFACTORING = 'refactoring'
+@Field static final String CATEGORY_CHORES = 'chores'
+
+String categoryKey(String heading) {
+  String name = heading.replaceFirst(/^\s*##\s+/, '')
+    .replaceFirst(/^[^\p{L}]+/, '').trim().toLowerCase(Locale.ROOT)
+  switch (name) {
+    case CATEGORY_FEATURES: case 'features & highlights': return CATEGORY_FEATURES
+    case 'bug fixes': return CATEGORY_FIXES
+    case 'code refactoring': return CATEGORY_REFACTORING
+    case 'continuous integration': return 'ci'
+    case CATEGORY_CHORES: case 'chores & maintenance': return CATEGORY_CHORES
+    case 'builds': case 'build & packaging': return 'build'
+    case 'documentation': return 'docs'
+    default: return null
+  }
+}
+
+String correctedCategory(String subject, String original) {
+  // Download-link maintenance is documentation even when it mentions a build service.
+  if (subject ==~ /^update\b.*\bdownload links?\b.*/) {
+    return 'docs'
+  }
+
+  // Review automation and release/build pipeline problems are not app features or fixes.
+  if ((subject =~ /\b(review|reviews|reviewers?)\b/) &&
+      (subject =~ /\b(codex|coderabbit|qodo|greptile|cubic|pull requests?|fallback|on-demand)\b/)) {
+    return 'ci'
+  }
+  if (subject =~ /\b(wait for jitpack|maven central when the mirror|winget release notes)\b/) {
+    return 'ci'
+  }
+
+  // A documentation prefix can conceal a real application change.
+  if (original == 'docs') {
+    if (subject ==~ /^fix\b.*/ && !(subject =~ /\b(readme|docs?|documentation|typos?|spelling|links?|changelog|javadoc)\b/)) {
+      return CATEGORY_FIXES
+    }
+    if (subject ==~ /^make\b.*\b(resizable|dockable|collapsible)\b.*/) {
+      return CATEGORY_FEATURES
+    }
+  }
+
+  // Cleanup and replacements of implementation components are refactorings, not chores.
+  if (original == CATEGORY_CHORES || original == null) {
+    if (subject ==~ /^automated cleanup refactoring\b.*/ ||
+        (original == CATEGORY_CHORES && subject ==~ /^replace\b.*\bwith\b.*/ &&
+          (subject =~ /\b(built-in|implementation|component|library|dependency)\b/))) {
+      return CATEGORY_REFACTORING
+    }
+  }
+  return null
+}
+
+// Return the position immediately after the item's indented continuation lines.
+// Blank lines are significant when followed by an indented paragraph or nested list,
+// but trailing separator blanks belong to the section, not the item.
+int afterContinuation(List<String> lines, int bulletIndex) {
+  int end = bulletIndex + 1
+  for (int i = end; i < lines.size(); i++) {
+    String line = lines[i]
+    if (line.trim().isEmpty()) {
+      continue
+    }
+    if (!(line ==~ /^\s+\S.*/)) {
+      break
+    }
+    end = i + 1
+  }
+  return end
+}
+
+// Keep unknown categories, nested sections, prose and unchanged bullets intact.
+// Move only standalone top-level bullets between known, flat sections.
+Map<String, String> correctedHeadings = [
+  (CATEGORY_FEATURES): '✨ Features',
+  (CATEGORY_FIXES): '🐞 Bug Fixes',
+  (CATEGORY_REFACTORING): '♻️ Code Refactoring',
+  ci: '👷 Continuous Integration', docs: '📚 Documentation'
+]
+List<Map> moves = []
+categorizedSections.each { section ->
+  String original = categoryKey(section[0])
+  if (!original || section.drop(1).any { it ==~ /^\s*#{3,}\s+.+/ }) {
+    return
+  }
+  List<String> retained = [section[0]]
+  for (int i = 1; i < section.size(); i++) {
+    String line = section[i]
+    // A continuation line (including a nested bullet) belongs to its parent item.
+    String target = line ==~ /^[-*]\s+\S.*/ && afterContinuation(section, i) == i + 1 ?
+      correctedCategory(subjectOf(line), original) : null
+    if (target && target != original) {
+      moves << [target: target, line: line]
+    } else {
+      retained << line
+    }
+  }
+  section.clear()
+  section.addAll(retained)
+}
+moves.each { move ->
+  List<String> destination = categorizedSections.find { section ->
+    categoryKey(section[0]) == move.target &&
+      !section.drop(1).any { it ==~ /^\s*#{3,}\s+.+/ }
+  }
+  if (destination == null) {
+    destination = ["## " + correctedHeadings[move.target]]
+    categorizedSections << destination
+  }
+  // Insert before trailing prose (e.g. a download badge) and blank lines.
+  int lastBullet = destination.findLastIndexOf { it ==~ /^[-*]\s+\S.*/ }
+  // Do not insert inside a multiline item, even after an internal blank line.
+  int insertAt = lastBullet >= 0 ? afterContinuation(destination, lastBullet) : 1
+  destination.add(insertAt, move.line as String)
+}
+
 // Only accept bullets like "- <hash>: <message>"
 Pattern bulletPat = ~/(?i)^\s*[-*]\s*([0-9a-f]{7,40}):\s*(.+)$/
 
 // Exclusion patterns
 Pattern mvnReleasePat = ~/(?i)\[maven-release-plugin\]/
 Pattern tychoUpdateVersionPat = ~/(?i)\[update version\]/
-Pattern mergePat      = ~/(?i):\s*Merge(\s|$)/
+Pattern mergePat      = ~/(?i):\s*Merge\s+(?:pull request|branch|remote-tracking branch|tag)(?:\s|$)/
 
 // ------------------------------ Commit structure ------------------------------
 
@@ -188,7 +321,7 @@ Pattern reBuildCore  = ~/(^|[^a-z])(buil|packag|pom\.xml|maven|assembl|launch4j|
 
 // Decide the unique bucket for a commit (ordered precedence)
 enum Bucket {
-  FEATURES, FIXES, IMPROVEMENTS,
+  FEATURES, FIXES, IMPROVEMENTS, REFACTORING, CI,
   DEP_RT, DEP_TEST, DEP_MVN, DEP_GHA,
   CHORES, BUILD_YAML, BUILD_SCRIPTS, BUILD_CORE, DOCS
 }
@@ -209,6 +342,14 @@ boolean containsPomTestBump(String msgLower, Set<String> tokens) {
 // Make classify a closure so it can capture the regex variables above
 def classify = { Commit c ->
   def msg = c.lower
+
+  switch (correctedCategory(subjectOf(c.fullLine), null)) {
+    case "docs": return Bucket.DOCS
+    case "ci": return Bucket.CI
+    case CATEGORY_REFACTORING: return Bucket.REFACTORING
+    case CATEGORY_FEATURES: return Bucket.FEATURES
+    case CATEGORY_FIXES: return Bucket.FIXES
+  }
 
   // Strong “meta” signals first
   if (reConfigMeta.matcher(msg).find())     return Bucket.CHORES
@@ -465,9 +606,9 @@ List<String> normalizeRefs(Set<String> rawRefs) {
 
 StringBuilder sb = new StringBuilder()
 
-// Classified commits may not include a hash; retain their original Markdown and category.
+// Retain nonempty upstream sections, including prose left after their last bullet moves.
 categorizedSections.each { section ->
-  if (section.drop(1).any { it.trim() ==~ /^[-*]\s+\S.*/ }) {
+  if (section.drop(1).any { !it.trim().isEmpty() }) {
     sb << section.join('\n').trim() << '\n\n'
   }
 }
@@ -547,6 +688,8 @@ def printDeps = {
 printList("✨ Features & highlights", buckets[Bucket.FEATURES])
 printList("🐞 Bug fixes",              buckets[Bucket.FIXES])
 printList("🧩 Improvements",           buckets[Bucket.IMPROVEMENTS])
+printList("♻️ Code Refactoring",        buckets[Bucket.REFACTORING])
+printList("👷 Continuous Integration",  buckets[Bucket.CI])
 printDeps()
 printList("🧹 Chores & Maintenance",   buckets[Bucket.CHORES])
 
