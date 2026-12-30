@@ -28,6 +28,7 @@ import java.net.http.*
 import java.net.*
 import java.time.*
 import groovy.xml.*
+import groovy.transform.Field
 
 // ------------------------------ I/O ------------------------------
 
@@ -79,15 +80,20 @@ String subjectOf(String line) {
     .toLowerCase(Locale.ROOT)
 }
 
+@Field static final String CATEGORY_FEATURES = 'features'
+@Field static final String CATEGORY_FIXES = 'fixes'
+@Field static final String CATEGORY_REFACTORING = 'refactoring'
+@Field static final String CATEGORY_CHORES = 'chores'
+
 String categoryKey(String heading) {
   String name = heading.replaceFirst(/^\s*##\s+/, '')
     .replaceFirst(/^[^\p{L}]+/, '').trim().toLowerCase(Locale.ROOT)
   switch (name) {
-    case 'features': case 'features & highlights': return 'features'
-    case 'bug fixes': return 'fixes'
-    case 'code refactoring': return 'refactoring'
+    case CATEGORY_FEATURES: case 'features & highlights': return CATEGORY_FEATURES
+    case 'bug fixes': return CATEGORY_FIXES
+    case 'code refactoring': return CATEGORY_REFACTORING
     case 'continuous integration': return 'ci'
-    case 'chores': case 'chores & maintenance': return 'chores'
+    case CATEGORY_CHORES: case 'chores & maintenance': return CATEGORY_CHORES
     case 'builds': case 'build & packaging': return 'build'
     case 'documentation': return 'docs'
     default: return null
@@ -96,24 +102,36 @@ String categoryKey(String heading) {
 
 String correctedCategory(String subject, String original) {
   // Download-link maintenance is documentation even when it mentions a build service.
-  if (subject ==~ /^update\b.*\bdownload links?\b.*/) return 'docs'
+  if (subject ==~ /^update\b.*\bdownload links?\b.*/) {
+    return 'docs'
+  }
 
   // Review automation and release/build pipeline problems are not app features or fixes.
   if ((subject =~ /\b(review|reviews|reviewers?)\b/) &&
-      (subject =~ /\b(codex|coderabbit|qodo|greptile|cubic|pull requests?|fallback|on-demand)\b/)) return 'ci'
-  if (subject =~ /\b(wait for jitpack|maven central when the mirror|winget release notes)\b/) return 'ci'
+      (subject =~ /\b(codex|coderabbit|qodo|greptile|cubic|pull requests?|fallback|on-demand)\b/)) {
+    return 'ci'
+  }
+  if (subject =~ /\b(wait for jitpack|maven central when the mirror|winget release notes)\b/) {
+    return 'ci'
+  }
 
   // A documentation prefix can conceal a real application change.
   if (original == 'docs') {
-    if (subject ==~ /^fix\b.*/ && !(subject =~ /\b(readme|docs?|documentation|typos?|spelling|links?|changelog|javadoc)\b/)) return 'fixes'
-    if (subject ==~ /^make\b.*\b(resizable|dockable|collapsible)\b.*/) return 'features'
+    if (subject ==~ /^fix\b.*/ && !(subject =~ /\b(readme|docs?|documentation|typos?|spelling|links?|changelog|javadoc)\b/)) {
+      return CATEGORY_FIXES
+    }
+    if (subject ==~ /^make\b.*\b(resizable|dockable|collapsible)\b.*/) {
+      return CATEGORY_FEATURES
+    }
   }
 
   // Cleanup and replacements of implementation components are refactorings, not chores.
-  if (original == 'chores' || original == null) {
+  if (original == CATEGORY_CHORES || original == null) {
     if (subject ==~ /^automated cleanup refactoring\b.*/ ||
-        (original == 'chores' && subject ==~ /^replace\b.*\bwith\b.*/ &&
-          (subject =~ /\b(built-in|implementation|component|library|dependency)\b/))) return 'refactoring'
+        (original == CATEGORY_CHORES && subject ==~ /^replace\b.*\bwith\b.*/ &&
+          (subject =~ /\b(built-in|implementation|component|library|dependency)\b/))) {
+      return CATEGORY_REFACTORING
+    }
   }
   return null
 }
@@ -125,8 +143,12 @@ int afterContinuation(List<String> lines, int bulletIndex) {
   int end = bulletIndex + 1
   for (int i = end; i < lines.size(); i++) {
     String line = lines[i]
-    if (line.trim().isEmpty()) continue
-    if (!(line ==~ /^\s+\S.*/)) break
+    if (line.trim().isEmpty()) {
+      continue
+    }
+    if (!(line ==~ /^\s+\S.*/)) {
+      break
+    }
     end = i + 1
   }
   return end
@@ -135,13 +157,17 @@ int afterContinuation(List<String> lines, int bulletIndex) {
 // Keep unknown categories, nested sections, prose and unchanged bullets intact.
 // Move only standalone top-level bullets between known, flat sections.
 Map<String, String> correctedHeadings = [
-  features: '✨ Features', fixes: '🐞 Bug Fixes', refactoring: '♻️ Code Refactoring',
+  (CATEGORY_FEATURES): '✨ Features',
+  (CATEGORY_FIXES): '🐞 Bug Fixes',
+  (CATEGORY_REFACTORING): '♻️ Code Refactoring',
   ci: '👷 Continuous Integration', docs: '📚 Documentation'
 ]
 List<Map> moves = []
 categorizedSections.each { section ->
   String original = categoryKey(section[0])
-  if (!original || section.drop(1).any { it ==~ /^\s*#{3,}\s+.+/ }) return
+  if (!original || section.drop(1).any { it ==~ /^\s*#{3,}\s+.+/ }) {
+    return
+  }
   List<String> retained = [section[0]]
   for (int i = 1; i < section.size(); i++) {
     String line = section[i]
@@ -320,9 +346,9 @@ def classify = { Commit c ->
   switch (correctedCategory(subjectOf(c.fullLine), null)) {
     case "docs": return Bucket.DOCS
     case "ci": return Bucket.CI
-    case "refactoring": return Bucket.REFACTORING
-    case "features": return Bucket.FEATURES
-    case "fixes": return Bucket.FIXES
+    case CATEGORY_REFACTORING: return Bucket.REFACTORING
+    case CATEGORY_FEATURES: return Bucket.FEATURES
+    case CATEGORY_FIXES: return Bucket.FIXES
   }
 
   // Strong “meta” signals first

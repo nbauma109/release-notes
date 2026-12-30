@@ -1,4 +1,7 @@
 import java.nio.charset.StandardCharsets
+import groovy.transform.Field
+
+@Field static final String CI_HEADING = '👷 Continuous Integration'
 
 File generator = new File('release_notes.groovy').canonicalFile
 assert generator.isFile() : 'Run regression tests from the repository root.'
@@ -110,13 +113,13 @@ String misclassified = '''## ✨ Features
 String corrected = rewriteReleaseNotes(generator, misclassified)
 def sections = corrected.split(/(?m)^## /).findAll { it.trim() }
 def sectionFor = { String bullet -> sections.find { it.readLines().any { line -> line.contains(bullet) } }.readLines()[0] }
-assert sectionFor('fallback review') == '👷 Continuous Integration'
-assert sectionFor('reviews of pull requests') == '👷 Continuous Integration'
-assert sectionFor('Wait for JitPack') == '👷 Continuous Integration'
-assert sectionFor('Fall back to Maven Central') == '👷 Continuous Integration'
-assert sectionFor('Run CodeRabbit') == '👷 Continuous Integration'
-assert sectionFor('Roll out Kai') == '👷 Continuous Integration'
-assert sectionFor('Keep WinGet') == '👷 Continuous Integration'
+assert sectionFor('fallback review') == CI_HEADING
+assert sectionFor('reviews of pull requests') == CI_HEADING
+assert sectionFor('Wait for JitPack') == CI_HEADING
+assert sectionFor('Fall back to Maven Central') == CI_HEADING
+assert sectionFor('Run CodeRabbit') == CI_HEADING
+assert sectionFor('Roll out Kai') == CI_HEADING
+assert sectionFor('Keep WinGet') == CI_HEADING
 assert sectionFor('Replace netbeans') == '♻️ Code Refactoring'
 assert sectionFor('Automated cleanup') == '♻️ Code Refactoring'
 assert sectionFor('Update jitpack download links') == '📚 Documentation'
@@ -139,7 +142,7 @@ String newDestination = rewriteReleaseNotes(generator, '''## Features
 ## Custom
 - Handle reviews of pull requests from forks
 ''')
-assert newDestination.contains('## 👷 Continuous Integration\n- Handle reviews of pull requests from forks')
+assert newDestination.contains('## ' + CI_HEADING + '\n- Handle reviews of pull requests from forks')
 assert newDestination.contains('## Custom\n- Handle reviews of pull requests from forks')
 assert newDestination.contains('## Documentation\n- Fix documentation typo')
 assert !newDestination.contains('## Features')
@@ -192,7 +195,7 @@ String authorMetadata = rewriteReleaseNotes(generator, '''## Features
 - Fix documentation typo (developer)
 ''')
 assert authorMetadata.contains('## Features\n- Add a review panel (Codex) [#12](https://github.com/example/project/pull/12)\n- Add a review tab (CodeRabbit)')
-assert authorMetadata.contains('## 👷 Continuous Integration\n- Handle reviews of pull requests from forks (developer) [#13](https://github.com/example/project/pull/13)')
+assert authorMetadata.contains('## ' + CI_HEADING + '\n- Handle reviews of pull requests from forks (developer) [#13](https://github.com/example/project/pull/13)')
 assert authorMetadata.contains('## 🐞 Bug Fixes\n- Fix macOS Dock icon (Docs) [#14](https://github.com/example/project/pull/14)')
 assert authorMetadata.contains('## Documentation\n- Fix documentation typo (developer)')
 
@@ -203,7 +206,7 @@ String raw = rewriteReleaseNotes(generator, '''## Commits
 ''')
 assert raw.contains('## 📚 Documentation\n- abc1234: Update jitpack download links')
 // Only actual merge commits are excluded, not substantive changes starting with 'Merge'.
-assert raw.contains('## 👷 Continuous Integration\n- def5678: Merge on a fallback review')
+assert raw.contains('## ' + CI_HEADING + '\n- def5678: Merge on a fallback review')
 assert !raw.contains('abc7890')
 
 println 'Release notes regression tests passed.'
