@@ -144,6 +144,58 @@ assert newDestination.contains('## Custom\n- Handle reviews of pull requests fro
 assert newDestination.contains('## Documentation\n- Fix documentation typo')
 assert !newDestination.contains('## Features')
 
+// Moving the only bullet must not discard non-bullet Markdown in the source section.
+String trailingProse = rewriteReleaseNotes(generator, '''## Features
+A note before the bullet.
+
+- Handle the reviews of pull requests from forks
+
+[Download](https://example.com/download)
+
+## Continuous Integration
+- Existing workflow
+''')
+assert trailingProse.contains('## Features\nA note before the bullet.\n\n\n[Download](https://example.com/download)')
+assert trailingProse.contains('## Continuous Integration\n- Existing workflow\n- Handle the reviews of pull requests from forks')
+assert rewriteReleaseNotes(generator, trailingProse) == trailingProse
+
+// Neither removing nor inserting a bullet may split a multiline Markdown item.
+String multiline = rewriteReleaseNotes(generator, '''## Features
+- Handle the reviews of pull requests from forks
+
+  Additional detail about fork reviews.
+
+  - Nested detail
+- Wait for JitPack without provoking HTTP 429
+
+## Continuous Integration
+- Existing workflow
+
+  More details about the workflow.
+
+  - Nested detail
+
+[Download](https://example.com/download)
+''')
+assert multiline.contains('## Features\n- Handle the reviews of pull requests from forks\n\n  Additional detail about fork reviews.\n\n  - Nested detail')
+assert multiline.contains('## Continuous Integration\n- Existing workflow\n\n  More details about the workflow.\n\n  - Nested detail\n- Wait for JitPack without provoking HTTP 429\n\n[Download](https://example.com/download)')
+assert rewriteReleaseNotes(generator, multiline) == multiline
+
+// Author names must not trigger the CI override (or suppress a real app fix).
+String authorMetadata = rewriteReleaseNotes(generator, '''## Features
+- Add a review panel (Codex) [#12](https://github.com/example/project/pull/12)
+- Add a review tab (CodeRabbit)
+- Handle reviews of pull requests from forks (developer) [#13](https://github.com/example/project/pull/13)
+
+## Documentation
+- Fix macOS Dock icon (Docs) [#14](https://github.com/example/project/pull/14)
+- Fix documentation typo (developer)
+''')
+assert authorMetadata.contains('## Features\n- Add a review panel (Codex) [#12](https://github.com/example/project/pull/12)\n- Add a review tab (CodeRabbit)')
+assert authorMetadata.contains('## 👷 Continuous Integration\n- Handle reviews of pull requests from forks (developer) [#13](https://github.com/example/project/pull/13)')
+assert authorMetadata.contains('## 🐞 Bug Fixes\n- Fix macOS Dock icon (Docs) [#14](https://github.com/example/project/pull/14)')
+assert authorMetadata.contains('## Documentation\n- Fix documentation typo (developer)')
+
 String raw = rewriteReleaseNotes(generator, '''## Commits
 - abc1234: Update jitpack download links for new release 2.0.119 (developer)
 - def5678: Merge on a fallback review when Codex cannot review (developer)

@@ -74,6 +74,8 @@ String subjectOf(String line) {
     .replaceFirst(/(?i)^[0-9a-f]{7,40}:\s*/, '')
     .replaceFirst(/^\*\*[^*]+\*\*:\s*/, '')
     .split(/\s+(?:\[#\d+\]\(|\(#\d+\)|\(\[[^\]]+\]\()/, 2)[0]
+    // Plain author metadata can precede a PR link or terminate a raw bullet.
+    .replaceFirst(/\s+\([^()]*\)\s*$/, '')
     .toLowerCase(Locale.ROOT)
 }
 
@@ -116,6 +118,20 @@ String correctedCategory(String subject, String original) {
   return null
 }
 
+// Return the position immediately after the item's indented continuation lines.
+// Blank lines are significant when followed by an indented paragraph or nested list,
+// but trailing separator blanks belong to the section, not the item.
+int afterContinuation(List<String> lines, int bulletIndex) {
+  int end = bulletIndex + 1
+  for (int i = end; i < lines.size(); i++) {
+    String line = lines[i]
+    if (line.trim().isEmpty()) continue
+    if (!(line ==~ /^\s+\S.*/)) break
+    end = i + 1
+  }
+  return end
+}
+
 // Keep unknown categories, nested sections, prose and unchanged bullets intact.
 // Move only standalone top-level bullets between known, flat sections.
 Map<String, String> correctedHeadings = [
@@ -130,8 +146,7 @@ categorizedSections.each { section ->
   for (int i = 1; i < section.size(); i++) {
     String line = section[i]
     // A continuation line (including a nested bullet) belongs to its parent item.
-    boolean hasContinuation = i + 1 < section.size() && section[i + 1] ==~ /^\s+\S.*/
-    String target = line ==~ /^[-*]\s+\S.*/ && !hasContinuation ?
+    String target = line ==~ /^[-*]\s+\S.*/ && afterContinuation(section, i) == i + 1 ?
       correctedCategory(subjectOf(line), original) : null
     if (target && target != original) {
       moves << [target: target, line: line]
@@ -153,9 +168,8 @@ moves.each { move ->
   }
   // Insert before trailing prose (e.g. a download badge) and blank lines.
   int lastBullet = destination.findLastIndexOf { it ==~ /^[-*]\s+\S.*/ }
-  int insertAt = lastBullet >= 0 ? lastBullet + 1 : 1
-  // Do not insert inside a multiline item.
-  while (insertAt < destination.size() && destination[insertAt] ==~ /^\s+\S.*/) insertAt++
+  // Do not insert inside a multiline item, even after an internal blank line.
+  int insertAt = lastBullet >= 0 ? afterContinuation(destination, lastBullet) : 1
   destination.add(insertAt, move.line as String)
 }
 
@@ -566,9 +580,9 @@ List<String> normalizeRefs(Set<String> rawRefs) {
 
 StringBuilder sb = new StringBuilder()
 
-// Classified commits may not include a hash; retain their original Markdown and category.
+// Retain nonempty upstream sections, including prose left after their last bullet moves.
 categorizedSections.each { section ->
-  if (section.drop(1).any { it.trim() ==~ /^[-*]\s+\S.*/ }) {
+  if (section.drop(1).any { !it.trim().isEmpty() }) {
     sb << section.join('\n').trim() << '\n\n'
   }
 }
